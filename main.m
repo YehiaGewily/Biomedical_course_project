@@ -20,7 +20,7 @@ filename = fullfile(folder , 'Record2.mat');
 data     = load(filename);
 
 % The .mat file may store the signal under different variable names.
-% This block auto-detects the first 2-column numeric matrix it finds.
+% so this block auto-detects the first 2-column numeric matrix it finds.
 fields = fieldnames(data);
 signal = [];
 for k = 1:numel(fields)
@@ -99,9 +99,70 @@ mask_asym = ones(N,1);
 mask_asym(f < f_cutoff_hp) = 0;           % Only positive side
 E_asym = E .* mask_asym;
 ecg1_asym = ifft(E_asym);                 % Will be COMPLEX
+
 fprintf('Max imaginary part (asymmetric filter) : %.6f\n', max(abs(imag(ecg1_asym))));
 fprintf('  -> Zeroing only positive freqs breaks conjugate symmetry,\n');
 fprintf('     producing complex output (non-real impulse response).\n');
+
+% --- Discussion Plot: FFT effect of removing negative mirror or not -------
+% Correct symmetric filtering removes low-frequency components from both
+% positive and negative frequency sides.
+% Wrong asymmetric filtering removes only the positive low-frequency side.
+
+f_shift = (-floor(N/2):ceil(N/2)-1) * (Fs/N);
+
+E_shift_original = fftshift(E);
+E_shift_sym      = fftshift(E_filtered);
+E_shift_asym     = fftshift(E_asym);
+
+mask_shift_sym   = fftshift(mask_hp);
+mask_shift_asym  = fftshift(mask_asym);
+
+fig_num = fig_num + 1;
+figure('Name','Part 1 — Negative Mirror Frequency Effect','NumberTitle','off');
+
+subplot(4,1,1);
+plot(f_shift, abs(E_shift_original));
+title('Original ECG FFT Spectrum');
+xlabel('Frequency (Hz)');
+ylabel('|E(f)|');
+xlim([-5 5]);
+grid on;
+
+subplot(4,1,2);
+plot(f_shift, mask_shift_sym, 'LineWidth', 1.2);
+title('Correct Symmetric HP Mask: Removes Both Positive and Negative Low Frequencies');
+xlabel('Frequency (Hz)');
+ylabel('Mask');
+xlim([-5 5]);
+ylim([-0.1 1.1]);
+grid on;
+
+subplot(4,1,3);
+plot(f_shift, mask_shift_asym, 'LineWidth', 1.2);
+title('Wrong Asymmetric HP Mask: Removes Positive Low Frequencies Only');
+xlabel('Frequency (Hz)');
+ylabel('Mask');
+xlim([-5 5]);
+ylim([-0.1 1.1]);
+grid on;
+
+subplot(4,1,4);
+plot(f_shift, abs(E_shift_sym), 'LineWidth', 1.1);
+hold on;
+plot(f_shift, abs(E_shift_asym), '--', 'LineWidth', 1.1);
+title('Filtered FFT Comparison: Symmetric vs Asymmetric');
+xlabel('Frequency (Hz)');
+ylabel('|Filtered FFT|');
+legend('Symmetric filtering', 'Asymmetric filtering');
+xlim([-5 5]);
+grid on;
+
+sgtitle('Part 1: Effect of Removing the Negative Frequency Mirror');
+save_ecg_figure(fig_num, out_dir, 'P1_Negative_Mirror_Effect');
+
+fprintf('Max imaginary part (symmetric filter)  : %.12f\n', max(abs(imag(ecg1))));
+fprintf('Max imaginary part (asymmetric filter) : %.12f\n', max(abs(imag(ecg1_asym))));
 
 % --- Discussion Q: Cutoff at 2 Hz instead of 0.5 Hz ---------------------
 mask_hp2 = ones(N,1);
@@ -159,6 +220,93 @@ save_ecg_figure(fig_num, out_dir, 'P2_Notch_Filter');
 fprintf('Correct: iirnotch(50/(Fs/2), BW)  =>  Wo = %.4f\n', Wo);
 fprintf('Wrong  : iirnotch(50/Fs,    BW)   =>  Wo = %.4f  (notch at %.1f Hz instead!)\n', ...
         50/Fs, (50/Fs)*(Fs/2));
+
+% --- Discussion Plot: Correct vs Wrong Notch Normalisation ---------------
+% Correct normalisation uses Fs/2 because MATLAB digital filter frequencies
+% are normalised to the Nyquist frequency, not the sampling frequency.
+% Wrong normalisation shifts the notch from 50 Hz to 25 Hz.
+
+Wo_correct = 50 / (Fs/2);     % Correct: notch at 50 Hz
+Wo_wrong   = 50 / Fs;         % Wrong: MATLAB interprets this as 25 Hz
+
+BW_norm = BW / (Fs/2);
+
+[b_notch_correct, a_notch_correct] = iirnotch(Wo_correct, BW_norm);
+[b_notch_wrong,   a_notch_wrong]   = iirnotch(Wo_wrong,   BW_norm);
+
+% Frequency response of both filters
+[H_correct, w_resp] = freqz(b_notch_correct, a_notch_correct, 4096, Fs);
+[H_wrong,   ~]      = freqz(b_notch_wrong,   a_notch_wrong,   4096, Fs);
+
+fig_num = fig_num + 1;
+figure('Name','Part 2 — Correct vs Wrong Notch Normalisation','NumberTitle','off');
+
+subplot(2,1,1);
+plot(w_resp, abs(H_correct), 'LineWidth', 1.2);
+hold on;
+plot(w_resp, abs(H_wrong), '--', 'LineWidth', 1.2);
+xline(50, ':', '50 Hz target');
+xline(25, ':', '25 Hz wrong notch');
+title('Magnitude Response: Correct vs Wrong Notch Filter');
+xlabel('Frequency (Hz)');
+ylabel('|H(f)|');
+legend('Correct: Wo = 50/(Fs/2)', 'Wrong: Wo = 50/Fs');
+xlim([0 100]);
+ylim([0 1.1]);
+grid on;
+
+subplot(2,1,2);
+plot(w_resp, 20*log10(abs(H_correct) + eps), 'LineWidth', 1.2);
+hold on;
+plot(w_resp, 20*log10(abs(H_wrong) + eps), '--', 'LineWidth', 1.2);
+xline(50, ':', '50 Hz target');
+xline(25, ':', '25 Hz wrong notch');
+title('Magnitude Response in dB');
+xlabel('Frequency (Hz)');
+ylabel('Magnitude (dB)');
+legend('Correct notch at 50 Hz', 'Wrong notch at 25 Hz');
+xlim([0 100]);
+ylim([-80 5]);
+grid on;
+
+sgtitle('Part 2: Effect of Wrong Frequency Normalisation in iirnotch');
+save_ecg_figure(fig_num, out_dir, 'P2_Wrong_Normalisation_Response');
+
+% ---Apply wrong notch to ECG and compare spectra ---------------
+ecg2_wrong = filtfilt(b_notch_wrong, a_notch_wrong, ecg1);
+E2_wrong = fft(ecg2_wrong);
+
+fig_num = fig_num + 1;
+figure('Name','Part 2 — ECG Spectrum Correct vs Wrong Notch','NumberTitle','off');
+
+subplot(3,1,1);
+plot(f_plot, abs(E1(1:length(f_plot))));
+title('Before Notch');
+xlabel('Frequency (Hz)');
+ylabel('|X(f)|');
+xlim([0 100]);
+grid on;
+
+subplot(3,1,2);
+plot(f_plot, abs(E2(1:length(f_plot))));
+title('After Correct Notch: 50 Hz Removed');
+xlabel('Frequency (Hz)');
+ylabel('|X(f)|');
+xlim([0 100]);
+grid on;
+
+subplot(3,1,3);
+plot(f_plot, abs(E2_wrong(1:length(f_plot))));
+title('After Wrong Notch: 25 Hz Removed Instead of 50 Hz');
+xlabel('Frequency (Hz)');
+ylabel('|X(f)|');
+xlim([0 100]);
+grid on;
+
+sgtitle('Part 2: ECG Spectrum Effect of Wrong Notch Normalisation');
+save_ecg_figure(fig_num, out_dir, 'P2_Wrong_Normalisation_ECG_Spectrum');
+
+
 
 % --- Discussion Q: Interference at 49 Hz instead of 50 Hz ---------------
 t_demo = (0:N-1)'/Fs;
@@ -323,11 +471,79 @@ save_ecg_figure(fig_num, out_dir, 'P4_Autocorrelation');
 fprintf('\nUnnormalised ACF peak value: %.2f  (vs normalised max = 1.0)\n', max(acf_un));
 fprintf('  -> Without normalisation the scale is arbitrary; MinPeakHeight\n');
 fprintf('     thresholds become unreliable, causing false / missed peaks.\n');
+% --- Discussion Plot 1: Normalised vs Unnormalised ACF -------------------
+% Normalised ACF has a fixed scale, with maximum around 1.
+% Unnormalised ACF depends on signal amplitude and length.
+
+tau_un = lags_un / Fs;
+
+fig_num = fig_num + 1;
+figure('Name','Part 4 — Normalised vs Unnormalised ACF','NumberTitle','off');
+
+subplot(2,1,1);
+plot(tau3, acf3, 'LineWidth', 1.1);
+title('Normalised Autocorrelation using xcorr(ecg3, ''coeff'')');
+xlabel('\tau (s)');
+ylabel('Normalised R(\tau)');
+xlim([-2 2]);
+grid on;
+
+subplot(2,1,2);
+plot(tau_un, acf_un, 'LineWidth', 1.1);
+title('Unnormalised Autocorrelation using xcorr(ecg3)');
+xlabel('\tau (s)');
+ylabel('Unnormalised R(\tau)');
+xlim([-2 2]);
+grid on;
+
+sgtitle('Part 4 Discussion: Effect of Autocorrelation Normalisation');
+save_ecg_figure(fig_num, out_dir, 'P4_Normalised_vs_Unnormalised_ACF');
 
 % --- Discussion Q: no search range limit ---------------------------------
 [acf_full_search, ~] = findpeaks(acf3(zero_idx:end), 'SortStr','descend','NPeaks',1);
 fprintf('Without limiting the search range, findpeaks may return the\n');
 fprintf('  global max at lag=0 or a peak outside physiological HR range.\n');
+% --- Discussion Plot 2: Effect of Physiological Search Range -------------
+% The largest autocorrelation value is at lag = 0 because the signal is
+% identical to itself there. For heart-rate estimation, lag = 0 must be
+% ignored, and the search must be limited to a physiological range.
+
+fig_num = fig_num + 1;
+figure('Name','Part 4 — Autocorrelation Search Range','NumberTitle','off');
+
+plot(tau3, acf3, 'LineWidth', 1.1);
+hold on;
+
+% Highlight physiological search range: 0.3 to 1.5 seconds
+xline(0.3, 'g--', '0.3 s = 200 BPM', 'LineWidth', 1.1);
+xline(1.5, 'g--', '1.5 s = 40 BPM', 'LineWidth', 1.1);
+
+% Mark zero lag
+xline(0, 'k--', 'Lag = 0', 'LineWidth', 1.1);
+
+% Mark detected HR peak
+if ~isempty(pk_idx)
+    plot(RR_interval, pk_val, 'rv', ...
+        'MarkerSize', 10, 'MarkerFaceColor', 'r');
+end
+
+title('Why the Autocorrelation Search Range Must Be Limited');
+xlabel('\tau (s)');
+ylabel('Normalised R(\tau)');
+xlim([0 2]);
+grid on;
+
+if ~isempty(pk_idx)
+    legend('ACF', 'Min allowed lag', 'Max allowed lag', 'Zero lag', ...
+           sprintf('Detected R-R = %.3f s, HR = %.1f BPM', RR_interval, HR_filtered), ...
+           'Location', 'best');
+else
+    legend('ACF', 'Min allowed lag', 'Max allowed lag', 'Zero lag', ...
+           'Location', 'best');
+end
+
+sgtitle('Part 4 Discussion: Physiological Search Range for Heart Rate');
+save_ecg_figure(fig_num, out_dir, 'P4_Search_Range_Discussion');
 
 %% ====================== PART 5 =========================================
 %  QRS Detection — Pan-Tompkins Algorithm
